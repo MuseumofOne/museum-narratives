@@ -1,0 +1,151 @@
+name: Publish Museum Narratives
+
+on:
+  schedule:
+    - cron: '52 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Optionally verify a specific latest successful Museum Narratives build
+        required: false
+        type: string
+      bootstrap_release:
+        description: Same-repository Release tag for a verified local archive
+        required: false
+        type: string
+      bootstrap_sha256:
+        description: SHA-256 digest of the bootstrap release archive
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: museum-narratives-pages
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.event.repository.private == false && github.ref_name == github.event.repository.default_branch && (github.event_name == 'workflow_dispatch' || vars.MUSEUM_PAGES_POLL_ENABLED == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure GitHub Pages
+        id: pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
+      - name: Download and verify a same-repository bootstrap archive
+        id: bootstrap
+        if: inputs.bootstrap_release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOOTSTRAP_TAG: ${{ inputs.bootstrap_release }}
+          BOOTSTRAP_SHA: ${{ inputs.bootstrap_sha256 }}
+          REQUESTED_RUN: ${{ inputs.run_id }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -n "$REQUESTED_RUN" ||
+                ! "$BOOTSTRAP_TAG" =~ ^museum-bootstrap-[0-9]{14}$ || ! "$BOOTSTRAP_SHA" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Use a museum-bootstrap-YYYYMMDDHHMMSS tag, its lowercase SHA-256 digest, and an empty run ID."
+            exit 1
+          fi
+          release="$RUNNER_TEMP/museum-narratives-release"
+          mkdir -m 700 -- "$release"
+          gh release download "$BOOTSTRAP_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern museum-narratives-pages.zip --dir "$release"
+          archive="$release/museum-narratives-pages.zip"
+          if [[ ! -f "$archive" || -L "$archive" ]] || (( $(wc -c < "$archive") > 8388608 )); then
+            echo "::error::The bootstrap release archive exceeds the file budget or is unavailable."
+            exit 1
+          fi
+          checksum="$(sha256sum -- "$archive")"
+          if [[ "${checksum%% *}" != "$BOOTSTRAP_SHA" ]]; then
+            echo "::error::The downloaded bootstrap archive has an unexpected SHA-256 digest."
+            exit 1
+          fi
+          printf 'run=%s\n' "${BOOTSTRAP_TAG#museum-bootstrap-}" >> "$GITHUB_OUTPUT"
+      - name: Verify the latest eligible Museum Narratives build
+        id: control
+        if: inputs.bootstrap_release == ''
+        env:
+          GH_TOKEN: ${{ secrets.MUSEUM_CONTROL_READ_TOKEN }}
+          CONTROL_REPOSITORY: MuseumofOne/museum-narratives-control
+          CONTROL_BRANCH: ${{ vars.MUSEUM_CONTROL_BRANCH || 'main' }}
+          REQUESTED_RUN: ${{ inputs.run_id }}
+          BOOTSTRAP_SHA: ${{ inputs.bootstrap_sha256 }}
+        shell: bash
+        run: |
+          if [[ -n "$BOOTSTRAP_SHA" ]]; then
+            echo "::error::A bootstrap checksum requires a bootstrap release tag."
+            exit 1
+          fi
+          if [[ -z "$GH_TOKEN" || ( -n "$REQUESTED_RUN" && ! "$REQUESTED_RUN" =~ ^[0-9]{1,20}$ ) ]]; then
+            echo "::error::Set the Museum Narratives Actions read credential and use a numeric run ID if supplied."
+            exit 1
+          fi
+          workflow=".github/workflows/museum-narratives-ingest.yml"
+          run_json="$(gh api --method GET "repos/$CONTROL_REPOSITORY/actions/workflows/museum-narratives-ingest.yml/runs" \
+            -f branch="$CONTROL_BRANCH" -f status=success -F per_page=1 --jq '.workflow_runs[0] // {}')"
+          if ! jq -e --arg repo "$CONTROL_REPOSITORY" --arg branch "$CONTROL_BRANCH" --arg path "$workflow" '
+            (.head_repository.full_name // "" | ascii_downcase) == ($repo | ascii_downcase) and
+            .head_branch == $branch and .path == $path and
+            (.event == "schedule" or .event == "workflow_dispatch") and
+            .status == "completed" and .conclusion == "success"
+          ' <<< "$run_json" > /dev/null; then
+            echo "::error::No eligible Museum Narratives control build is available."
+            exit 1
+          fi
+          run_id="$(jq -er '.id | select(type == "number")' <<< "$run_json")"
+          attempt="$(jq -er '.run_attempt | select(type == "number")' <<< "$run_json")"
+          if [[ -n "$REQUESTED_RUN" && "$REQUESTED_RUN" != "$run_id" ]]; then
+            echo "::error::Use the latest successful Museum Narratives run to prevent stale publication."
+            exit 1
+          fi
+          printf 'run=%s\nartifact=museum-narratives-pages-%s-%s\n' "$run_id" "$run_id" "$attempt" >> "$GITHUB_OUTPUT"
+      - name: Download the bounded Museum Narratives release
+        if: inputs.bootstrap_release == ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ steps.control.outputs.artifact }}
+          repository: MuseumofOne/museum-narratives-control
+          run-id: ${{ steps.control.outputs.run }}
+          github-token: ${{ secrets.MUSEUM_CONTROL_READ_TOKEN }}
+          path: ${{ runner.temp }}/museum-narratives-release
+          digest-mismatch: error
+      - name: Verify the Pages host and stage the approved files
+        env:
+          PAGES_ORIGIN: ${{ steps.pages.outputs.origin }}
+          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          RUN_ID: ${{ steps.bootstrap.outputs.run || steps.control.outputs.run }}
+        shell: bash
+        run: |
+          python3 .github/scripts/adi_pages_archive.py unpack \
+            --archive "$RUNNER_TEMP/museum-narratives-release/museum-narratives-pages.zip" \
+            --site "$RUNNER_TEMP/museum-narratives-site" \
+            --origin "$PAGES_ORIGIN" --base-path "$PAGES_BASE_PATH" --run-id "$RUN_ID"
+      - name: Upload the GitHub Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        with:
+          path: ${{ runner.temp }}/museum-narratives-site
+          retention-days: 1
+
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy Museum Narratives to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
