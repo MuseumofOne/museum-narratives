@@ -75,7 +75,7 @@ jobs:
         if: inputs.bootstrap_release == ''
         env:
           GH_TOKEN: ${{ secrets.MUSEUM_CONTROL_READ_TOKEN }}
-          CONTROL_REPOSITORY: MuseumofOne/museum-narratives-control
+          CONTROL_REPOSITORY: MuseumofOne/museum-narratives-index-database
           CONTROL_BRANCH: ${{ vars.MUSEUM_CONTROL_BRANCH || 'main' }}
           REQUESTED_RUN: ${{ inputs.run_id }}
           BOOTSTRAP_SHA: ${{ inputs.bootstrap_sha256 }}
@@ -113,7 +113,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ steps.control.outputs.artifact }}
-          repository: MuseumofOne/museum-narratives-control
+          repository: MuseumofOne/museum-narratives-index-database
           run-id: ${{ steps.control.outputs.run }}
           github-token: ${{ secrets.MUSEUM_CONTROL_READ_TOKEN }}
           path: ${{ runner.temp }}/museum-narratives-release
