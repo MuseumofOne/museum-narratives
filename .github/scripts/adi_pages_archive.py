@@ -28,7 +28,7 @@ def public_name(name):
     parts = name.split("/")
     if any(not re.fullmatch(r"[A-Za-z0-9_.~:-]{1,255}", part) or part in {".", ".."} for part in parts):
         raise ValueError("Invalid Pages archive pathname")
-    if len(parts) == 1 and name in ROOT_FILES:
+    if name in ROOT_FILES or name == "assets/archive-still-life.jpg":
         return
     if (len(parts) < 2 or parts[0] not in PUBLIC_DIRS or any(part.startswith(".") for part in parts)
             or PurePosixPath(name).suffix not in PUBLIC_SUFFIXES):
