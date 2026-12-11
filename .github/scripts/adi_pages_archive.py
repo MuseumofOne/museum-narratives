@@ -10,9 +10,9 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 from zipfile import ZIP_DEFLATED, ZipFile
 
-MAX_ARCHIVE = 8 * 1024 * 1024
-MAX_CONTENT = 32 * 1024 * 1024
-MAX_FILES = 20_000
+MAX_ARCHIVE = 40 * 1024 * 1024
+MAX_CONTENT = 128 * 1024 * 1024
+MAX_FILES = 40_000
 ROOT_FILES = {"index.html", "404.html", "robots.txt", "sitemap.xml", "favicon.ico", ".nojekyll", "CNAME"}
 PUBLIC_DIRS = {
     "about", "assets", "contact", "data", "export", "fonts", "institutions",
