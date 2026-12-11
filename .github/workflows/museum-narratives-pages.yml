@@ -196,7 +196,7 @@ jobs:
     outputs:
       site_url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 21
     permissions:
       pages: write
       id-token: write
@@ -215,12 +215,15 @@ jobs:
           CONTROL_ATTEMPT: ${{ needs.prepare.outputs.control_attempt }}
         shell: bash
         run: |
-          for try in {1..8}; do
+          deadline=$((SECONDS + 600))
+          try=0
+          while (( SECONDS < deadline )); do
+            try=$((try + 1))
             if curl -fsSL --max-time 12 "${SITE_URL%/}/data/published-release.json?verify=${GITHUB_RUN_ID}-$try" |
                jq -e --arg run "$CONTROL_RUN" --arg attempt "$CONTROL_ATTEMPT" '.run_id==$run and .attempt==$attempt' >/dev/null; then
               exit 0
             fi
-            sleep 5
+            sleep 8
           done
           echo '::error::GitHub Pages has not served the expected Museum Narratives release receipt.'
           exit 1
