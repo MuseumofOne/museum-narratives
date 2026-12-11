@@ -2,8 +2,10 @@ name: Publish Museum Narratives
 
 on:
   schedule:
-    - cron: '37 13 * * *'
-    - cron: '37 17 * * *'
+    - cron: '37 8 * * *'
+      timezone: 'Africa/Cairo'
+    - cron: '37 12 * * *'
+      timezone: 'Africa/Cairo'
   workflow_dispatch:
     inputs:
       run_id:
