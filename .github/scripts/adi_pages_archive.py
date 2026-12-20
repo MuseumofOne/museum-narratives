@@ -10,9 +10,9 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 from zipfile import ZIP_DEFLATED, ZipFile
 
-MAX_ARCHIVE = 64 * 1024 * 1024
-MAX_CONTENT = 192 * 1024 * 1024
-MAX_FILES = 40_000
+MAX_ARCHIVE = 96 * 1024 * 1024
+MAX_CONTENT = 256 * 1024 * 1024
+MAX_FILES = 50_000
 ROOT_FILES = {"index.html", "404.html", "robots.txt", "sitemap.xml", "favicon.ico", ".nojekyll", "CNAME"}
 PUBLIC_DIRS = {
     "about", "assets", "contact", "data", "export", "fonts", "institutions",
@@ -60,6 +60,16 @@ def check_inventory(sizes):
         raise ValueError("Pages output exceeds its file budget")
 
 
+def report_capacity(files, archive_size):
+    for label, used, limit in (
+        ("unpacked bytes", sum(files.values()), MAX_CONTENT),
+        ("compressed bytes", archive_size, MAX_ARCHIVE),
+        ("files", len(files), MAX_FILES),
+    ):
+        level = "::warning::" if used * 5 >= limit * 4 else ""
+        print(f"{level}Museum Narratives Pages {label} {used:,} of {limit:,} ({used / limit:.1%})")
+
+
 def pack(site, archive, metadata):
     if not site.is_dir() or site.is_symlink() or archive.exists() or archive.is_symlink():
         raise ValueError("Supply a generated site and unused archive path")
@@ -80,6 +90,7 @@ def pack(site, archive, metadata):
                 release.write(site / name, f"site/{name}")
         if staged.stat().st_size > MAX_ARCHIVE:
             raise ValueError("Compressed Pages output exceeds its artifact budget")
+        report_capacity(files, staged.stat().st_size)
         staged.rename(archive)
 
 
